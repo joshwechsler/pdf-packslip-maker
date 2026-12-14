@@ -180,6 +180,59 @@ class Template:
         return t
 
 
+# -- fitting a layout to its page ---------------------------------------------
+_EDGE = 0.5  # points of slack before a box counts as off the page
+
+
+def rescale(t: "Template", old_size: tuple[float, float]) -> None:
+    """Stretch both sides of the layout from old_size to the template's current page size, so
+    everything keeps its place relative to the page. Text sizes are kept."""
+    (ow, oh), (nw, nh) = old_size, t.page_size
+    for e in t.elements + t.back_elements:
+        e["x"], e["w"] = e["x"] * nw / ow, max(e["w"] * nw / ow, 1.0)
+        e["y"], e["h"] = e["y"] * nh / oh, max(e["h"] * nh / oh, 1.0)
+
+
+def resize_page(t: "Template", page: str) -> None:
+    """Change the page size and rescale the layout to it."""
+    old = t.page_size
+    t.page = page if page in PAGE_SIZES else DEFAULT_PAGE
+    rescale(t, old)
+
+
+def off_page(t: "Template") -> list[str]:
+    """Ids of boxes (either side) that reach past the edge of the page."""
+    pw, ph = t.page_size
+    return [e["id"] for e in t.elements + t.back_elements
+            if e["x"] < -_EDGE or e["y"] < -_EDGE or e["x"] + e["w"] > pw + _EDGE or e["y"] + e["h"] > ph + _EDGE]
+
+
+def fit_onto_page(t: "Template") -> bool:
+    """Squeeze each side so every box is on the page, keeping the arrangement: the area covered by the page
+    and all its boxes is mapped onto the page (an axis with nothing past the edge is left alone).
+    Returns True if anything moved."""
+    pw, ph = t.page_size
+    moved = False
+    for els in (t.elements, t.back_elements):
+        if not els:
+            continue
+        x0 = min([0.0] + [e["x"] for e in els])
+        y0 = min([0.0] + [e["y"] for e in els])
+        x1 = max([pw] + [e["x"] + e["w"] for e in els])
+        y1 = max([ph] + [e["y"] + e["h"] for e in els])
+        fit_x = x0 < -_EDGE or x1 > pw + _EDGE
+        fit_y = y0 < -_EDGE or y1 > ph + _EDGE
+        for e in els:
+            if fit_x:
+                k = pw / (x1 - x0)
+                e["x"], e["w"] = (e["x"] - x0) * k, max(e["w"] * k, 1.0)
+            if fit_y:
+                k = ph / (y1 - y0)
+                e["y"], e["h"] = (e["y"] - y0) * k, max(e["h"] * k, 1.0)
+        moved = moved or fit_x or fit_y
+    return moved
+
+
 def _int(v) -> int:
     try:
         return max(0, int(v or 0))

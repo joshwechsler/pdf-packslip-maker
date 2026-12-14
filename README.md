@@ -379,3 +379,15 @@ In the template designer, a pack slip template can be **Two-sided (a back on eve
   added so the first slip prints on a front.
 - Print double-sided, "flip on long edge" for portrait pages (short edge for landscape), at Actual size.
 - Saved as `two_sided` / `back_elements` in the template file; templates without it are one-sided as before.
+
+## Designer: rulers, zoom, scrolling, fitting to the page
+
+- **Rulers** along the top and left show inches (¼" marks) or mm (switch under the page); the selected
+  box is shaded on them, and Position & size in the side panel uses the same unit (`designer_units` in settings).
+- **Zoom** − / + / 100% (actual size) / Fit. The work area scrolls both ways (Shift + wheel or a sideways
+  swipe for left/right) and always reaches every box, including ones past the page edge.
+- Boxes that reach past the page edge have a **red dashed outline** (they would be cut off when printed).
+- **Changing the page size rescales the layout** (both sides) to the new page, like turning it to landscape;
+  text sizes are kept (`template.resize_page`).
+- **Fit everything onto the page** squeezes a layout that's spilling off the page back onto it, keeping
+  the arrangement (`template.fit_onto_page`). Not saved until you click Save.

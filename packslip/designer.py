@@ -37,6 +37,10 @@ SNAP_PX = 5          # how close (screen pixels) counts as lined up
 FREE_MOVE_MASK = 0x0010 if IS_MAC else 0x0008
 GUIDE = "#9DB7D5"
 PT_PER_IN = 72.0
+PT_PER_MM = 72.0 / 25.4
+RULER = 22           # px, ruler thickness
+ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
+OFF_PAGE = "#D93025"      # outline for boxes that reach past the page edge
 
 
 KIND_NAMES = {T.SLIP: "Pack Slips", T.LABEL: "Bag Labels", T.MEAL: "Meal Labels"}
@@ -84,10 +88,11 @@ class Designer(tk.Toplevel):
         self._build_toolbar()
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(body, background="#E6E8EB", highlightthickness=0)
-        self.canvas.pack(side="left", fill="both", expand=True)
         self.panel = ttk.Frame(body, padding=(12, 8), width=320)
         self.panel.pack(side="right", fill="y")
+        self.zoom: float | None = None          # None = fit everything in the window
+        self.units = (storage.load_settings().get("designer_units") or "in")
+        self._build_work_area(body)
         self.panel.pack_propagate(False)
         self._build_panel()
 
@@ -340,6 +345,181 @@ class Designer(tk.Toplevel):
         self._images[key] = img
         return img
 
+    # --------------------------------------------- work area: rulers, scrolling, zoom
+    def _build_work_area(self, body):
+        work = ttk.Frame(body)
+        work.pack(side="left", fill="both", expand=True)
+        work.columnconfigure(1, weight=1)
+        work.rowconfigure(1, weight=1)
+        bg = "#F4F5F7"
+        tk.Frame(work, width=RULER, height=RULER, background=bg).grid(row=0, column=0, sticky="nsew")
+        self.ruler_x = tk.Canvas(work, height=RULER, background=bg, highlightthickness=0)
+        self.ruler_y = tk.Canvas(work, width=RULER, background=bg, highlightthickness=0)
+        self.canvas = tk.Canvas(work, background="#E6E8EB", highlightthickness=0)
+        self.ruler_x.grid(row=0, column=1, sticky="ew")
+        self.ruler_y.grid(row=1, column=0, sticky="ns")
+        self.canvas.grid(row=1, column=1, sticky="nsew")
+        vbar = ttk.Scrollbar(work, orient="vertical", command=self._yview)
+        hbar = ttk.Scrollbar(work, orient="horizontal", command=self._xview)
+        vbar.grid(row=1, column=2, sticky="ns")
+        hbar.grid(row=2, column=1, sticky="ew")
+        self.canvas.configure(xscrollcommand=lambda *a: (hbar.set(*a), self._draw_rulers()),
+                              yscrollcommand=lambda *a: (vbar.set(*a), self._draw_rulers()))
+        for r in (self.ruler_x, self.ruler_y):
+            r.bind("<Configure>", lambda e: self._draw_rulers())
+        for seq in ("<MouseWheel>", "<Shift-MouseWheel>", "<Button-4>", "<Button-5>",
+                    "<Shift-Button-4>", "<Shift-Button-5>"):
+            self.canvas.bind(seq, self._on_wheel)
+
+        bar = ttk.Frame(work, padding=(4, 4))
+        bar.grid(row=3, column=0, columnspan=3, sticky="ew")
+        ttk.Label(bar, text="Zoom").pack(side="left")
+        ttk.Button(bar, text="−", width=2, command=lambda: self._step_zoom(-1)).pack(side="left", padx=(6, 0))
+        self.zoom_label = ttk.Label(bar, text="Fit", width=5, anchor="center")
+        self.zoom_label.pack(side="left")
+        ttk.Button(bar, text="+", width=2, command=lambda: self._step_zoom(1)).pack(side="left")
+        ttk.Button(bar, text="100%", width=5, command=lambda: self._set_zoom(1.0)).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Fit", width=4, command=lambda: self._set_zoom(None)).pack(side="left", padx=(4, 0))
+        ttk.Label(bar, text="Ruler").pack(side="left", padx=(18, 0))
+        self.units_var = tk.StringVar(value=self.units)
+        for value, text in (("in", "inches"), ("mm", "mm")):
+            ttk.Radiobutton(bar, text=text, value=value, variable=self.units_var,
+                            command=self._set_units).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text="Fit everything onto the page", command=self._fit_onto_page).pack(side="right")
+
+    def _px_per_pt(self) -> float:
+        try:
+            return self.canvas.winfo_fpixels("1i") / PT_PER_IN
+        except tk.TclError:
+            return 1.0
+
+    def _set_zoom(self, zoom):
+        self.zoom = zoom
+        self.redraw()
+
+    def _step_zoom(self, direction: int):
+        current = self.scale / self._px_per_pt()
+        if direction > 0:
+            nxt = next((z for z in ZOOMS if z > current + 0.01), ZOOMS[-1])
+        else:
+            nxt = next((z for z in reversed(ZOOMS) if z < current - 0.01), ZOOMS[0])
+        self._set_zoom(nxt)
+
+    def _xview(self, *args):
+        self.canvas.xview(*args)
+        self._draw_rulers()
+
+    def _yview(self, *args):
+        self.canvas.yview(*args)
+        self._draw_rulers()
+
+    def _on_wheel(self, e):
+        if e.num in (4, 5):
+            step = -1 if e.num == 4 else 1
+        else:
+            step = -e.delta if IS_MAC else -int(e.delta / 120) or (-1 if e.delta > 0 else 1)
+        if e.state & 0x0001:  # Shift: sideways (also what a trackpad sends for a sideways swipe on a Mac)
+            self.canvas.xview_scroll(step, "units")
+        else:
+            self.canvas.yview_scroll(step, "units")
+        self._draw_rulers()
+        return "break"
+
+    def _set_units(self):
+        self.units = self.units_var.get()
+        settings = storage.load_settings()
+        settings["designer_units"] = self.units
+        storage.save_settings(settings)
+        self._draw_rulers()
+        self._show_props()
+
+    def _unit_pt(self) -> float:
+        return PT_PER_MM if self.units == "mm" else PT_PER_IN
+
+    def _fit_onto_page(self):
+        if not T.off_page(self.tpl):
+            messagebox.showinfo("All on the page", "Everything is already on the page.", parent=self)
+            return
+        T.fit_onto_page(self.tpl)
+        self._mark_dirty()
+        self._sync_geometry_vars()
+        self.redraw()
+
+    def _layout(self):
+        """Scale and position of the page on the canvas, and the scrollable area (the page plus every box)."""
+        cv = self.canvas
+        pw, ph = self.tpl.page_size
+        els = self._els
+        x0 = min([0.0] + [e["x"] for e in els])
+        y0 = min([0.0] + [e["y"] for e in els])
+        x1 = max([pw] + [e["x"] + e["w"] for e in els])
+        y1 = max([ph] + [e["y"] + e["h"] for e in els])
+        cw, ch = max(cv.winfo_width(), 100), max(cv.winfo_height(), 100)
+        if self.zoom is None:
+            self.scale = max(min((cw - 2 * MARGIN) / (x1 - x0), (ch - 2 * MARGIN) / (y1 - y0)), 0.1)
+        else:
+            self.scale = self.zoom * self._px_per_pt()
+        total_w, total_h = (x1 - x0) * self.scale + 2 * MARGIN, (y1 - y0) * self.scale + 2 * MARGIN
+        self.ox = MARGIN + max(0.0, cw - total_w) / 2 - x0 * self.scale
+        self.oy = MARGIN - y0 * self.scale
+        cv.configure(scrollregion=(0, 0, max(total_w, cw), max(total_h, ch)))
+        self.zoom_label.configure(text=f"{self.scale / self._px_per_pt() * 100:.0f}%")
+
+    def _draw_rulers(self):
+        """Inch or mm marks along the top and left, lined up with the page; the selected box is shaded."""
+        if not hasattr(self, "ruler_x"):
+            return
+        unit = self._unit_pt()
+        px_per_unit = unit * self.scale
+        if self.units == "mm":
+            minor, label_every = (1, 10) if px_per_unit >= 4 else (5, 10) if px_per_unit >= 1 else (10, 50)
+        else:
+            minor = 1 / 8 if px_per_unit >= 120 else 1 / 4 if px_per_unit >= 50 else 1 / 2 if px_per_unit >= 25 else 1
+            label_every = 1 if px_per_unit >= 30 else 2
+        pw, ph = self.tpl.page_size
+        sel = self.tpl.find(self.selected) if self.selected else None
+        for ruler, horizontal in ((self.ruler_x, True), (self.ruler_y, False)):
+            ruler.delete("all")
+            length = ruler.winfo_width() if horizontal else ruler.winfo_height()
+            offset = self.canvas.canvasx(0) if horizontal else self.canvas.canvasy(0)
+            origin = (self.ox if horizontal else self.oy) - offset   # screen position of the page's 0
+            page_len = pw if horizontal else ph
+
+            def at(pt):
+                return origin + pt * self.scale
+            a, b = at(0), at(page_len)
+            if horizontal:
+                ruler.create_rectangle(a, 0, b, RULER, fill="#FFFFFF", outline="")
+            else:
+                ruler.create_rectangle(0, a, RULER, b, fill="#FFFFFF", outline="")
+            if sel:
+                s0, s1 = (sel["x"], sel["x"] + sel["w"]) if horizontal else (sel["y"], sel["y"] + sel["h"])
+                if horizontal:
+                    ruler.create_rectangle(at(s0), 0, at(s1), RULER, fill="#D6E6FB", outline="")
+                else:
+                    ruler.create_rectangle(0, at(s0), RULER, at(s1), fill="#D6E6FB", outline="")
+            first = int((0 - origin) / px_per_unit / minor) - 1
+            last = int((length - origin) / px_per_unit / minor) + 1
+            for k in range(first, last + 1):
+                value = k * minor
+                pos = at(value * unit)
+                labelled = abs(value / label_every - round(value / label_every)) < 1e-6
+                whole = abs(value - round(value)) < 1e-6
+                tick = RULER if labelled else RULER * (0.45 if whole else 0.28)
+                if horizontal:
+                    ruler.create_line(pos, RULER, pos, RULER - tick, fill="#6B7280")
+                    if labelled:
+                        ruler.create_text(pos + 2, 1, text=f"{round(value)}", anchor="nw", fill="#374151",
+                                          font=("Helvetica", 9))
+                else:
+                    ruler.create_line(RULER, pos, RULER - tick, pos, fill="#6B7280")
+                    if labelled:
+                        ruler.create_text(1, pos + 2, text=f"{round(value)}", anchor="nw", fill="#374151",
+                                          font=("Helvetica", 9))
+            ruler.create_text(length - 2 if horizontal else 2, RULER - 2 if horizontal else length - 2,
+                              text=self.units, anchor="se" if horizontal else "sw", fill="#9AA5B1",
+                              font=("Helvetica", 8))
+
     def _c(self, x, y):
         return self.ox + x * self.scale, self.oy + y * self.scale
 
@@ -381,11 +561,8 @@ class Designer(tk.Toplevel):
         cv = self.canvas
         cv.delete("all")
         pw, ph = self.tpl.page_size
-        cw, ch = max(cv.winfo_width(), 100), max(cv.winfo_height(), 100)
-        self.scale = min((cw - 2 * MARGIN) / pw, (ch - 2 * MARGIN) / ph)
-        self.scale = max(self.scale, 0.2)
-        self.ox = (cw - pw * self.scale) / 2
-        self.oy = MARGIN
+        if not self._drag:  # keep the view still while a box is being dragged
+            self._layout()
         x0, y0 = self._c(0, 0)
         x1, y1 = self._c(pw, ph)
         cv.create_rectangle(x0 + 3, y0 + 3, x1 + 3, y1 + 3, fill="#C5C9CF", outline="")
@@ -468,8 +645,14 @@ class Designer(tk.Toplevel):
             cv.create_line(*self._c(gx, 0), *self._c(gx, ph), fill=SNAP_GUIDE, width=2)
         for gy in self._guides[1]:
             cv.create_line(*self._c(0, gy), *self._c(pw, gy), fill=SNAP_GUIDE, width=2)
+        off = set(T.off_page(self.tpl))
+        for el in self._els:
+            if el["id"] in off:
+                cv.create_rectangle(*self._c(el["x"], el["y"]), *self._c(el["x"] + el["w"], el["y"] + el["h"]),
+                                    outline=OFF_PAGE, width=2, dash=(5, 3))
         self._tk_images = self._tk_images[-60:]
         self._update_preview_label()
+        self._draw_rulers()
 
     def _draw_primitive(self, prim):
         cv, s = self.canvas, self.scale
@@ -512,7 +695,11 @@ class Designer(tk.Toplevel):
                 return name
         return None
 
+    def _canvas_xy(self, e):
+        e.x, e.y = self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
+
     def _on_motion(self, e):
+        self._canvas_xy(e)
         h = self._handle_at(e.x, e.y)
         cursor = ""
         if h:
@@ -525,6 +712,7 @@ class Designer(tk.Toplevel):
             pass
 
     def _on_press(self, e):
+        self._canvas_xy(e)
         self.canvas.focus_set()
         handle = self._handle_at(e.x, e.y)
         if handle:
@@ -543,6 +731,7 @@ class Designer(tk.Toplevel):
     def _on_drag(self, e):
         if not self._drag:
             return
+        self._canvas_xy(e)
         mode, handle, orig, sx, sy = self._drag
         el = self.tpl.find(self.selected)
         if not el:
@@ -581,9 +770,8 @@ class Designer(tk.Toplevel):
 
     def _on_release(self, e):
         self._drag = None
-        if self._guides != ([], []):
-            self._guides = ([], [])
-            self.redraw()
+        self._guides = ([], [])
+        self.redraw()  # the scrollable area may have grown
 
     def _nudge(self, dx, dy, step):
         el = self.tpl.find(self.selected) if self.selected else None
@@ -706,15 +894,11 @@ class Designer(tk.Toplevel):
     def _set_page(self, page):
         if page == self.tpl.page:
             return
-        self.tpl.page = page
-        pw, ph = self.tpl.page_size
-        off = [e for e in self.tpl.elements + self.tpl.back_elements if e["x"] + 8 > pw or e["y"] + 8 > ph]
+        # Rescale the whole layout (both sides) to the new page; text sizes are kept.
+        T.resize_page(self.tpl, page)
         self._mark_dirty()
+        self._sync_geometry_vars()
         self.redraw()
-        if off:
-            messagebox.showinfo("Some items are off the page",
-                                f"{len(off)} item(s) are now outside the smaller page. "
-                                "Drag them back on, or delete them.", parent=self)
 
     def _show_kind_options(self):
         """Settings that differ between pack-slip, bag-label and meal-label layouts."""
@@ -774,13 +958,9 @@ class Designer(tk.Toplevel):
         landscape = orientation == "Landscape"
         if landscape == self.tpl.landscape:
             return
-        ow, oh = self.tpl.page_size
+        old = self.tpl.page_size
         self.tpl.landscape = landscape
-        nw, nh = self.tpl.page_size
-        # Stretch the layout to the turned page so everything stays on it; text sizes are kept.
-        for e in self.tpl.elements + self.tpl.back_elements:
-            e["x"], e["w"] = e["x"] * nw / ow, max(e["w"] * nw / ow, 1.0)
-            e["y"], e["h"] = e["y"] * nh / oh, max(e["h"] * nh / oh, 1.0)
+        T.rescale(self.tpl, old)  # stretch the layout to the turned page; text sizes are kept
         self._mark_dirty()
         self.redraw()
 
@@ -937,19 +1117,23 @@ class Designer(tk.Toplevel):
         row[0] += 1
         bind_var(first_only, "first_bag_only")
 
-        # Position & size in inches (more natural than points for most people).
+        # Position & size in the ruler's unit (inches or mm), not points.
         ttk.Separator(p).pack(fill="x", pady=6)
         geo = ttk.Frame(p)
         geo.pack(fill="x")
-        ttk.Label(geo, text="Position & size (inches)").grid(row=0, column=0, columnspan=4, sticky="w")
+        unit = self._unit_pt()
+        mm = self.units == "mm"
+        ttk.Label(geo, text=f"Position & size ({'mm' if mm else 'inches'})").grid(row=0, column=0, columnspan=4,
+                                                                                sticky="w")
         self._geo_vars = {}
         for i, (key, label) in enumerate((("x", "Left"), ("y", "Top"), ("w", "Width"), ("h", "Height"))):
-            var = tk.StringVar(value=f"{el[key] / PT_PER_IN:.2f}")
+            var = tk.StringVar(value=f"{el[key] / unit:.{1 if mm else 2}f}")
             ttk.Label(geo, text=label).grid(row=1 + i // 2, column=(i % 2) * 2, sticky="w", pady=2)
-            ttk.Spinbox(geo, from_=-5, to=30, increment=0.05, textvariable=var, width=6, format="%.2f").grid(
+            ttk.Spinbox(geo, from_=-130 if mm else -5, to=800 if mm else 30, increment=1 if mm else 0.05,
+                        textvariable=var, width=6, format="%.1f" if mm else "%.2f").grid(
                 row=1 + i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(4, 12), pady=2)
             minimum = 1.0 if key in ("w", "h") else -1e9
-            bind_var(var, key, lambda v, m=minimum: max(m, round(float(v) * PT_PER_IN, 1)))
+            bind_var(var, key, lambda v, m=minimum, u=unit: max(m, round(float(v) * u, 1)))
             self._geo_vars[key] = var
 
         actions = ttk.Frame(p)
@@ -965,8 +1149,9 @@ class Designer(tk.Toplevel):
             return
         self._syncing = True
         try:
+            unit, digits = self._unit_pt(), 1 if self.units == "mm" else 2
             for key, var in self._geo_vars.items():
-                var.set(f"{el[key] / PT_PER_IN:.2f}")
+                var.set(f"{el[key] / unit:.{digits}f}")
         finally:
             self._syncing = False
 
