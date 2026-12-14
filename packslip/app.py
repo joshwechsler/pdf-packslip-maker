@@ -890,7 +890,12 @@ class App:
             self.progress.pack_forget()
             self.root.configure(cursor="")
         self.status.configure(text=f"✓  Last run: {pages} pack slip{'s' if pages != 1 else ''} saved to {out.name}", style="Ok.TLabel")
-        self._show_success(out, pages)
+        if tpl.two_sided:
+            flip = "short" if tpl.landscape else "long"
+            self._show_success(out, pages, detail=f"{pages} customer{'s' if pages != 1 else ''}, each slip with its back.\n"
+                                                  f"Print double-sided, “flip on {flip} edge”, at Actual size (100%).")
+        else:
+            self._show_success(out, pages)
 
     def _show_success(self, out: Path, pages: int, title: str = "Pack slips ready", detail: str = ""):
         """PDFs: the main button opens it to print. CSV files (the delivery report): it shows the file in

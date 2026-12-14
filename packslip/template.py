@@ -108,6 +108,8 @@ class Template:
     kind: str = SLIP
     label_orders: str = "pickup"   # bag labels only: which orders get labels
     meal_for: str = "all"          # meal labels only: which meals use this layout
+    two_sided: bool = False        # pack slips: every slip gets a back page (for double-sided printing)
+    back_elements: list[dict] = field(default_factory=list)
 
     @property
     def page_size(self) -> tuple[float, float]:
@@ -119,17 +121,22 @@ class Template:
         return "Landscape" if self.landscape else "Portrait"
 
     def find(self, element_id: str) -> dict | None:
-        for el in self.elements:
+        for el in self.elements + self.back_elements:
             if el["id"] == element_id:
                 return el
         return None
 
+    def all_elements(self) -> list[dict]:
+        """Front and (when two-sided) back."""
+        return self.elements + (self.back_elements if self.two_sided else [])
+
     def used_field_keys(self, mapping=None) -> set[str]:
-        keys = {el["field"] for el in self.elements if el["type"] == "field" and el.get("field")}
-        if any(el["type"] == "items" for el in self.elements):
+        els = self.all_elements()
+        keys = {el["field"] for el in els if el["type"] == "field" and el.get("field")}
+        if any(el["type"] == "items" for el in els):
             keys |= {"items", "quantity", "item_count"}
         if mapping is not None:
-            for el in self.elements:
+            for el in els:
                 if el["type"] == "text":
                     keys |= placeholder_keys(el.get("text", ""), mapping)
         return keys
@@ -137,7 +144,8 @@ class Template:
     def to_json(self) -> dict:
         return {"version": 1, "name": self.name, "page": self.page, "orientation": self.orientation,
                 "bag_size": self.bag_size, "kind": self.kind,
-                "label_orders": self.label_orders, "meal_for": self.meal_for, "brand": self.brand, "elements": self.elements, "upgrades": self.upgrades}
+                "label_orders": self.label_orders, "meal_for": self.meal_for, "brand": self.brand, "elements": self.elements, "upgrades": self.upgrades,
+                "two_sided": self.two_sided, "back_elements": self.back_elements}
 
     @classmethod
     def from_json(cls, data: dict) -> "Template":
@@ -153,7 +161,9 @@ class Template:
                 bag_size=_int(data.get("bag_size")),
                 kind=data.get("kind") if data.get("kind") in KINDS else SLIP,
                 meal_for=data.get("meal_for") if data.get("meal_for") in MEAL_FOR else "all",
-                label_orders=data.get("label_orders") if data.get("label_orders") in LABEL_ORDERS else "pickup")
+                label_orders=data.get("label_orders") if data.get("label_orders") in LABEL_ORDERS else "pickup",
+                two_sided=bool(data.get("two_sided")),
+                back_elements=[normalize_element(e) for e in data.get("back_elements") or []])
         if t.kind == SLIP:
             _upgrade_pickup_and_access(t)
             _upgrade_driver(t)

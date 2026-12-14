@@ -206,6 +206,20 @@ class Designer(tk.Toplevel):
         ttk.Spinbox(bags, from_=0, to=99, increment=1, textvariable=self.bag_var, width=4).pack(side="left", padx=8)
         self.bag_var.trace_add("write", lambda *_: self._set_bag_size())
         self.bag_help = ttk.Label(self.kind_box, text="", foreground="#666666", wraplength=290)
+        # Pack slips only: an optional back side, printed after every slip.
+        self.side = "front"
+        self.sides_box = ttk.Frame(self.kind_box)
+        self.two_sided_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.sides_box, text="Two-sided (a back on every slip)", variable=self.two_sided_var,
+                        command=self._set_two_sided).pack(anchor="w")
+        self.side_row = ttk.Frame(self.sides_box)
+        ttk.Label(self.side_row, text="Editing").pack(side="left")
+        self.side_var = tk.StringVar(value="front")
+        for value, text in (("front", "Front"), ("back", "Back")):
+            ttk.Radiobutton(self.side_row, text=text, value=value, variable=self.side_var,
+                            command=lambda v=value: self._set_side(v)).pack(side="left", padx=(8, 0))
+        self.sides_help = ttk.Label(self.sides_box, text="Print double-sided, “flip on long edge” for a portrait "
+                                    "page (short edge for landscape).", foreground="#666666", wraplength=290)
         # Bag-label layouts only: which orders get labels.
         self.label_opts = ttk.Frame(self.kind_box)
         ttk.Label(self.label_opts, text="Labels for").pack(side="left")
@@ -332,6 +346,37 @@ class Designer(tk.Toplevel):
     def _p(self, cx, cy):
         return (cx - self.ox) / self.scale, (cy - self.oy) / self.scale
 
+    # The side being edited: pack slips can have a back (printed after every slip, for double-sided).
+    @property
+    def _els(self) -> list[dict]:
+        return self.tpl.back_elements if self.side == "back" else self.tpl.elements
+
+    @_els.setter
+    def _els(self, value: list[dict]):
+        if self.side == "back":
+            self.tpl.back_elements = value
+        else:
+            self.tpl.elements = value
+
+    def _set_two_sided(self):
+        on = self.two_sided_var.get()
+        if on == self.tpl.two_sided:
+            return
+        self.tpl.two_sided = on
+        if not on:
+            self._set_side("front")
+        self._show_kind_options()
+        self._mark_dirty()
+
+    def _set_side(self, side: str):
+        self.side_var.set(side)
+        if side == self.side:
+            return
+        self.side = side
+        self.selected = None
+        self._show_props()
+        self.redraw()
+
     def redraw(self):
         cv = self.canvas
         cv.delete("all")
@@ -349,7 +394,10 @@ class Designer(tk.Toplevel):
         values = self._values()
         brand = self.tpl.brand
         s = self.scale
-        for el in self.tpl.elements:
+        if self.side == "back":
+            cv.create_text(x0 + 6, y0 - 4, anchor="sw", text="BACK SIDE", fill="#1F5FAD",
+                           font=self._font("Helvetica", 11, True, False))
+        for el in self._els:
             ex0, ey0 = self._c(el["x"], el["y"])
             ex1, ey1 = self._c(el["x"] + el["w"], el["y"] + el["h"])
             t = el["type"]
@@ -450,7 +498,7 @@ class Designer(tk.Toplevel):
     def _hit(self, cx, cy):
         px, py = self._p(cx, cy)
         tol = 3 / self.scale
-        for el in reversed(self.tpl.elements):
+        for el in reversed(self._els):
             if el["x"] - tol <= px <= el["x"] + el["w"] + tol and el["y"] - tol <= py <= el["y"] + el["h"] + tol:
                 return el
         return None
@@ -503,7 +551,7 @@ class Designer(tk.Toplevel):
         dy = round((e.y - sy) / self.scale)
         pw, ph = self.tpl.page_size
         snap = not (e.state & FREE_MOVE_MASK)
-        xs, ys = targets(self.tpl.elements, el["id"], pw, ph) if snap else ([], [])
+        xs, ys = targets(self._els, el["id"], pw, ph) if snap else ([], [])
         tol = SNAP_PX / self.scale
         gx = gy = None
         if mode == "move":
@@ -562,11 +610,11 @@ class Designer(tk.Toplevel):
     def _place(self, w, h):
         """A free-ish spot near the middle of the visible page for a new item."""
         pw, ph = self.tpl.page_size
-        n = sum(1 for _ in self.tpl.elements) % 8
+        n = sum(1 for _ in self._els) % 8
         return min(pw / 2 - w / 2 + n * 8, pw - w), min(ph / 3 + n * 8, ph - h)
 
     def _append(self, el):
-        self.tpl.elements.append(el)
+        self._els.append(el)
         self._mark_dirty()
         self._select(el["id"])
 
@@ -625,7 +673,7 @@ class Designer(tk.Toplevel):
     def _delete_selected(self):
         if not self.selected:
             return "break"
-        self.tpl.elements = [e for e in self.tpl.elements if e["id"] != self.selected]
+        self._els = [e for e in self._els if e["id"] != self.selected]
         self._mark_dirty()
         self._select(None)
         return "break"
@@ -641,11 +689,11 @@ class Designer(tk.Toplevel):
         el = self.tpl.find(self.selected) if self.selected else None
         if not el:
             return
-        self.tpl.elements.remove(el)
+        self._els.remove(el)
         if to_front:
-            self.tpl.elements.append(el)
+            self._els.append(el)
         else:
-            self.tpl.elements.insert(0, el)
+            self._els.insert(0, el)
         self._mark_dirty()
         self.redraw()
 
@@ -660,7 +708,7 @@ class Designer(tk.Toplevel):
             return
         self.tpl.page = page
         pw, ph = self.tpl.page_size
-        off = [e for e in self.tpl.elements if e["x"] + 8 > pw or e["y"] + 8 > ph]
+        off = [e for e in self.tpl.elements + self.tpl.back_elements if e["x"] + 8 > pw or e["y"] + 8 > ph]
         self._mark_dirty()
         self.redraw()
         if off:
@@ -687,6 +735,13 @@ class Designer(tk.Toplevel):
         else:
             self.bag_help.configure(text="Bigger delivery orders get an extra slip per bag (\u201cBag: 2/2\u201d). "
                                          "Items ticked \u201cFirst bag only\u201d are left off the extra slips. 0 = off.")
+            self.two_sided_var.set(self.tpl.two_sided)
+            self.sides_box.pack(fill="x", pady=(2, 6))
+            for w in self.sides_box.winfo_children()[1:]:
+                w.pack_forget()
+            if self.tpl.two_sided:
+                self.side_row.pack(anchor="w", pady=(4, 0))
+                self.sides_help.pack(anchor="w", pady=(2, 0))
 
     def _set_meal_for(self):
         key = next(k for k, v in T.MEAL_FOR.items() if v == self.meal_for_var.get())
@@ -723,7 +778,7 @@ class Designer(tk.Toplevel):
         self.tpl.landscape = landscape
         nw, nh = self.tpl.page_size
         # Stretch the layout to the turned page so everything stays on it; text sizes are kept.
-        for e in self.tpl.elements:
+        for e in self.tpl.elements + self.tpl.back_elements:
             e["x"], e["w"] = e["x"] * nw / ow, max(e["w"] * nw / ow, 1.0)
             e["y"], e["h"] = e["y"] * nh / oh, max(e["h"] * nh / oh, 1.0)
         self._mark_dirty()
@@ -976,6 +1031,8 @@ class Designer(tk.Toplevel):
 
     def _load(self, tpl: T.Template):
         self.tpl = tpl
+        self.side = "front"
+        self.side_var.set("front")
         if tpl.kind == T.MEAL:  # meal labels: the meal label file's fields
             self.sheet, self.mapping = self._meal_sheet, self._meal_fields()
         else:  # each pack-slip / bag-label layout has its own column matches

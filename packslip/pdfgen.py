@@ -50,15 +50,16 @@ class _ImageCache:
 
 
 def draw_page(c, template: Template, values: dict[str, str], mapping: Mapping, images: _ImageCache,
-              extra_bag: bool = False) -> None:
-    """`extra_bag`: a second/third… bag's slip, which leaves out elements marked "first bag only"."""
+              extra_bag: bool = False, back: bool = False) -> None:
+    """`extra_bag`: a second/third… bag's slip, which leaves out elements marked "first bag only".
+    `back`: draw the template's back side instead of its front."""
     _, page_h = template.page_size
     brand = template.brand
 
     def flip(y, h):  # top-left coordinates -> reportlab bottom-left
         return page_h - y - h
 
-    for el in template.elements:
+    for el in (template.back_elements if back else template.elements):
         if extra_bag and el.get("first_bag_only"):
             continue
         x, y, w, h = el["x"], el["y"], el["w"], el["h"]
@@ -161,7 +162,7 @@ def check_ready(template: Template, mapping: Mapping, sheet: Sheet) -> None:
 def font_warnings(*templates: Template) -> list[str]:
     """One warning naming the fonts these layouts use that this Mac doesn't have (they print in Helvetica)."""
     from . import fonts
-    missing = sorted({el["font"] for t in templates if t for el in t.elements
+    missing = sorted({el["font"] for t in templates if t for el in t.all_elements()
                       if el.get("font") and not fonts.available(el["font"])}, key=str.lower)
     if not missing:
         return []
@@ -274,7 +275,10 @@ def generate_pdf(out_path: str | Path, template: Template, mapping: Mapping, she
         order = list(range(total))
         if drivers and any(drivers.values()):
             plan = make_plan(all_values, drivers, driver_order or [], stops)
-            draw_delivery_list(c, plan, all_values, (extra or {}).get("delivery_date", ""))
+            list_pages = draw_delivery_list(c, plan, all_values, (extra or {}).get("delivery_date", ""))
+            if template.two_sided and list_pages % 2:  # a blank back, so the first slip prints on a front
+                c.setPageSize((w, h))
+                c.showPage()
             for i, (driver, stop) in plan.stop_of().items():
                 all_values[i]["driver"] = driver
                 # "Mike · Stop 5" when the driver list has stop numbers, otherwise just "Mike"
@@ -290,6 +294,10 @@ def generate_pdf(out_path: str | Path, template: Template, mapping: Mapping, she
                 c.setPageSize((w, h))
                 draw_page(c, template, values, mapping, images, extra_bag=bag > 1)
                 c.showPage()
+                if template.two_sided:  # every slip, extra bags included, has its back right after it
+                    c.setPageSize((w, h))
+                    draw_page(c, template, values, mapping, images, extra_bag=bag > 1, back=True)
+                    c.showPage()
             if progress:
                 progress(n, total)
         c.save()
@@ -370,6 +378,10 @@ def render_preview_pdf(out_path: str | Path, template: Template, mapping: Mappin
                        values: dict[str, str]) -> None:
     w, h = template.page_size
     c = rl_canvas.Canvas(str(out_path), pagesize=(w, h))
-    draw_page(c, template, values, mapping, _ImageCache(storage.assets_dir()))
+    images = _ImageCache(storage.assets_dir())
+    draw_page(c, template, values, mapping, images)
     c.showPage()
+    if template.two_sided:
+        draw_page(c, template, values, mapping, images, back=True)
+        c.showPage()
     c.save()

@@ -369,3 +369,13 @@ The product box on both meal labels is two lines tall and centred vertically, so
 shrinks if two lines aren't enough. Saved meal labels still exactly on the first layout are moved
 to this once (`meal_wrap` upgrade); rearranged ones are left alone. Any text box can do the same:
 make it taller and tick **Center vertically in the box** in the designer.
+
+## Two-sided pack slips (front and back)
+
+In the template designer, a pack slip template can be **Two-sided (a back on every slip)**. Then
+**Editing: Front / Back** switches which side you design; the back uses the same boxes, fields and text.
+- Every slip page (extra bag slips included) is followed by its back, so a double-sided print lines up.
+- When the PDF starts with the delivery list and that list is an odd number of pages, a blank page is
+  added so the first slip prints on a front.
+- Print double-sided, "flip on long edge" for portrait pages (short edge for landscape), at Actual size.
+- Saved as `two_sided` / `back_elements` in the template file; templates without it are one-sided as before.
