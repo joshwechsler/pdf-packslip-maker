@@ -176,3 +176,10 @@ def test_fit_score_picks_the_right_business():
     assert meal.fit_score(REAL_HEADERS) > 0 and other.fit_score(REAL_HEADERS) == -1
     assert other.fit_score(other_headers) > 0 and meal.fit_score(other_headers) == -1
     assert Mapping().fit_score(REAL_HEADERS) == -1  # never matched
+
+
+def test_six_by_nine_page_size():
+    t = T.Template.from_json({"name": "x", "page": "6 × 9 in"})
+    assert t.page == "6 × 9 in" and t.page_size == (432.0, 648.0)     # 6 x 9 inches at 72 points per inch
+    t.landscape = True
+    assert t.page_size == (648.0, 432.0)
