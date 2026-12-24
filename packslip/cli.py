@@ -62,9 +62,20 @@ def _selftest(out: str | None) -> int:
     from . import fonts
     from .layout import pdf_font
     fonts_ok = len(fonts.families()) >= 8 and pdf_font("Montserrat", True, False) != "Helvetica-Bold"
-    ok = ok and fonts_ok
+    # Import from PDF needs pypdf inside the app: read back a small PDF made here.
+    from reportlab.pdfgen.canvas import Canvas
+    from . import pdf_import
+    sample = tmp / "import-sample.pdf"
+    c = Canvas(str(sample), pagesize=(360, 216))
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(12, 180, "Import check")
+    c.rect(12, 160, 336, 1, fill=1, stroke=0)
+    c.save()
+    pieces = pdf_import.read_pdf(sample).pages[0]
+    import_ok = any(p.text == "Import check" and p.bold for p in pieces) and any(p.kind == "box" for p in pieces)
+    ok = ok and fonts_ok and import_ok
     print(f"selftest: pages={pages} size={size} seconds={secs:.2f} items={items} mapped={m.columns} "
-          f"logo={logo_ok} fonts={fonts_ok} -> {'OK' if ok else 'FAIL'}")
+          f"logo={logo_ok} fonts={fonts_ok} pdf_import={import_ok} -> {'OK' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 

@@ -17,7 +17,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from . import fonts, storage, template_io
+from . import fonts, pdf_import, storage, template_io
+from .import_window import ImportPdfDialog
 from . import template as T
 from .layout import ascent, fit_text, inner_box, items_primitives, text_top
 from .mapping import COMPUTED_KEYS, ITEMS_KEY, Mapping, copy_mapping, delete_mapping, load_mapping, rename_mapping
@@ -138,7 +139,8 @@ class Designer(tk.Toplevel):
         for text, cmd in (("New template…", self._new_template), ("Duplicate this template…", self._duplicate_template),
                           ("Rename this template…", self._rename_template), (None, None),
                           ("Export this template…", self._export_template),
-                          ("Import a template file…", self._import_template_file), (None, None),
+                          ("Import a template file…", self._import_template_file),
+                          ("Import from PDF…", self._import_from_pdf), (None, None),
                           ("Delete this template…", self._delete_template)):
             if text is None:
                 menu.add_separator()
@@ -184,7 +186,8 @@ class Designer(tk.Toplevel):
         orient_row = ttk.Frame(p)
         orient_row.pack(fill="x", pady=(4, 10))
         self.page_var = tk.StringVar(value=self.tpl.page)
-        page = ttk.Combobox(page_row, textvariable=self.page_var, values=list(T.PAGE_SIZES), state="readonly",
+        page = self.page_combo = ttk.Combobox(page_row, textvariable=self.page_var, values=list(T.PAGE_SIZES),
+                                              state="readonly",
                             width=24)
         page.pack(side="left")
         page.bind("<<ComboboxSelected>>", lambda e: self._set_page(self.page_var.get()))
@@ -1194,6 +1197,9 @@ class Designer(tk.Toplevel):
         self.tpl_combo.configure(values=sorted(names, key=str.lower))
         self.tpl_var.set(self.tpl.name)
         self.page_var.set(self.tpl.page)
+        # A custom size (from an imported PDF) is offered alongside the usual ones while it's in use.
+        self.page_combo.configure(values=list(T.PAGE_SIZES) + ([self.tpl.page] if self.tpl.page not in T.PAGE_SIZES
+                                                               else []))
         self.orient_var.set(self.tpl.orientation)
         self._show_kind_options()
         self._syncing = True
@@ -1311,6 +1317,35 @@ class Designer(tk.Toplevel):
         self._load(T.load_template(name))
         messagebox.showinfo("Template imported", f"“{name}” is ready. Check it, then click Save if you change it.",
                             parent=self)
+
+    def _import_from_pdf(self):
+        if not self._confirm_discard():
+            return
+        path = filedialog.askopenfilename(parent=self, title="Import a layout from a PDF",
+                                          filetypes=[("PDF", "*.pdf *.PDF"), ("All files", "*")])
+        if not path:
+            return
+        try:
+            pdf = pdf_import.read_pdf(Path(path))
+        except pdf_import.PdfImportError as e:
+            messagebox.showerror("Can't import that PDF", str(e), parent=self)
+            return
+        dlg = ImportPdfDialog(self, pdf, Path(path), self.tpl.kind, set(T.list_templates()))
+        if dlg.winfo_exists():
+            self.wait_window(dlg)
+        tpl = dlg.result
+        if tpl is None:
+            return
+        T.save_template(tpl)
+        note = ""
+        if tpl.kind != T.MEAL and self.tpl.kind == tpl.kind:
+            copy_mapping(self.tpl.name, tpl.name)  # same spreadsheet columns as the layout it was imported from
+        elif tpl.kind != T.MEAL:
+            note = "\n\nThen match its columns: Remap Fields on the main window."
+        self.dirty = False
+        self._load(tpl)
+        messagebox.showinfo("Imported", f"“{tpl.name}” is ready. Check it over: drag anything that needs tidying, "
+                            f"then click Save.{note}", parent=self)
 
     def _duplicate_template(self):
         name = ask_name(self, "Duplicate Layout", "Name for the copy:", f"{self.tpl.name} copy")

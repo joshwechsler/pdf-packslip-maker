@@ -14,8 +14,8 @@ a = Analysis(
     pathex=[ROOT],
     hookspath=[os.path.join(SPECPATH, "hooks")],
     datas=[(os.path.join(ROOT, "packslip", "assets"), "packslip/assets")],
-    hiddenimports=["PIL._tkinter_finder", "PIL.ImageTk"],
-    excludes=["pandas", "numpy", "matplotlib", "IPython", "pytest", "pypdf", "PyQt5", "PySide6"],
+    hiddenimports=["PIL._tkinter_finder", "PIL.ImageTk", "pypdf", "pypdf.generic", "pypdf.filters"],
+    excludes=["pandas", "numpy", "matplotlib", "IPython", "pytest", "PyQt5", "PySide6"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

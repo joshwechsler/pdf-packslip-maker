@@ -183,3 +183,15 @@ def test_six_by_nine_page_size():
     assert t.page == "6 × 9 in" and t.page_size == (432.0, 648.0)     # 6 x 9 inches at 72 points per inch
     t.landscape = True
     assert t.page_size == (648.0, 432.0)
+
+
+def test_custom_page_size_from_an_imported_pdf():
+    assert T.custom_page(378, 252) == "Custom (5.25 × 3.5 in)"
+    t = T.Template.from_json({"name": "c", "page": "Custom (5.25 × 3.5 in)"})
+    assert t.page == "Custom (5.25 × 3.5 in)" and t.page_size == (378.0, 252.0)
+    again = T.Template.from_json(t.to_json())
+    assert again.page_size == (378.0, 252.0)
+    assert T.Template.from_json({"name": "bad", "page": "Custom (nonsense)"}).page == T.DEFAULT_PAGE
+    assert T.page_for_size(216, 360) == ("Label (3 × 5 in)", False)        # a size in the list
+    assert T.page_for_size(360, 216) == ("Label (3 × 5 in)", True)         # ...turned sideways
+    assert T.page_for_size(378, 252) == ("Custom (5.25 × 3.5 in)", False)

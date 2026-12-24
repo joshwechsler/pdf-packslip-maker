@@ -400,3 +400,17 @@ on this Mac that it uses). **Import a template file…** on another Mac adds it 
 - A name already in use is never overwritten: it asks for another name.
 - A different logo that happens to share a file name is saved under a new name.
 - Only plain file names inside the zip are used; anything else in it is ignored.
+
+## Import from PDF
+
+Templates → **Manage ▾ → Import from PDF…** turns a PDF made by another program (Canva, Word, a browser's
+Save as PDF…) into a template (`packslip/pdf_import.py`, screen in `import_window.py`). Deterministic, no AI:
+- Page size from the PDF (a listed size, or a **custom** one such as "Custom (5.25 × 3.5 in)").
+- Each piece of text becomes a box in the same place, size and bold/italic; one style over several lines is
+  one paragraph box; a change of style in a line starts a new box. Filled/outlined rectangles and straight
+  lines become boxes/lines; pictures become logos. Right-aligned and centred text is detected.
+- The import screen asks, for each piece of text, **Keep as typed** or a field to fill from; "Label: value"
+  text can keep the label in front. Pack slips: a 2-page PDF becomes front and back.
+- Scanned / picture-only PDFs have no text to read and are refused with a plain reason.
+- Known limits: one box can't mix bold and regular, so a bold lead-in ("INGREDIENTS:") is its own box with
+  the paragraph beside it; text colour isn't read (black); rotated text is skipped.

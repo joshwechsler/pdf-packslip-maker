@@ -33,6 +33,34 @@ PAGE_SIZES = {
     "Label (3 × 5 in)": (216.0, 360.0),
 }
 DEFAULT_PAGE = "Letter (8.5 × 11 in)"
+_CUSTOM = re.compile(r"^Custom \((\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) in\)$")
+
+
+def custom_page(w: float, h: float) -> str:
+    """The name of a page size that isn't in the list (e.g. from an imported PDF), in inches."""
+    def inch(v):
+        return f"{v / 72:.2f}".rstrip("0").rstrip(".")
+    return f"Custom ({inch(w)} × {inch(h)} in)"
+
+
+def page_dimensions(page: str) -> tuple[float, float] | None:
+    """Points (portrait as listed) for a listed or custom page size; None if it isn't one."""
+    if page in PAGE_SIZES:
+        return PAGE_SIZES[page]
+    m = _CUSTOM.match(page or "")
+    if m and 0 < float(m.group(1)) <= 40 and 0 < float(m.group(2)) <= 40:
+        return float(m.group(1)) * 72, float(m.group(2)) * 72
+    return None
+
+
+def page_for_size(w: float, h: float) -> tuple[str, bool]:
+    """(page size, landscape) for a page w × h points: a listed size if it matches (either way round)."""
+    for name, (pw, ph) in PAGE_SIZES.items():
+        if abs(pw - w) < 1.5 and abs(ph - h) < 1.5:
+            return name, False
+        if abs(pw - h) < 1.5 and abs(ph - w) < 1.5:
+            return name, True
+    return custom_page(w, h), False
 ORIENTATIONS = ["Portrait", "Landscape"]
 # Layout kinds: pack slips (one page per order) and bag labels (one small label per bag).
 SLIP, LABEL, MEAL = "slip", "label", "meal"
@@ -113,7 +141,7 @@ class Template:
 
     @property
     def page_size(self) -> tuple[float, float]:
-        w, h = PAGE_SIZES.get(self.page, PAGE_SIZES[DEFAULT_PAGE])
+        w, h = page_dimensions(self.page) or PAGE_SIZES[DEFAULT_PAGE]
         return (h, w) if self.landscape else (w, h)
 
     @property
@@ -153,7 +181,7 @@ class Template:
         saved = data.get("brand") or {}
         if {k: str(v).upper() for k, v in saved.items()} != _OLD_PLACEHOLDER_BRAND:
             brand.update(saved)
-        page = data.get("page") if data.get("page") in PAGE_SIZES else DEFAULT_PAGE
+        page = data.get("page") if page_dimensions(data.get("page") or "") else DEFAULT_PAGE
         t = cls(name=data.get("name") or "Untitled", page=page, brand=brand,
                 elements=[normalize_element(e) for e in data.get("elements") or []],
                 upgrades=list(data.get("upgrades") or []),
@@ -196,7 +224,7 @@ def rescale(t: "Template", old_size: tuple[float, float]) -> None:
 def resize_page(t: "Template", page: str) -> None:
     """Change the page size and rescale the layout to it."""
     old = t.page_size
-    t.page = page if page in PAGE_SIZES else DEFAULT_PAGE
+    t.page = page if page_dimensions(page) else DEFAULT_PAGE
     rescale(t, old)
 
 
