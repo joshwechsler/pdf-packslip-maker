@@ -391,3 +391,12 @@ In the template designer, a pack slip template can be **Two-sided (a back on eve
   text sizes are kept (`template.resize_page`).
 - **Fit everything onto the page** squeezes a layout that's spilling off the page back onto it, keeping
   the arrangement (`template.fit_onto_page`). Not saved until you click Save.
+
+## Moving templates between Macs (export / import)
+
+Templates → **Manage ▾ → Export this template…** saves one `.pbs-template` file (a zip:
+`template.json` front and back, `mapping.json` column matches, `assets/` its logos, `fonts/` fonts added
+on this Mac that it uses). **Import a template file…** on another Mac adds it (`packslip/template_io.py`).
+- A name already in use is never overwritten: it asks for another name.
+- A different logo that happens to share a file name is saved under a new name.
+- Only plain file names inside the zip are used; anything else in it is ignored.

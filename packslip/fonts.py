@@ -29,6 +29,7 @@ _STYLES = ((False, False), (True, False), (False, True), (True, True))
 
 # family -> {(bold, italic): reportlab font name}
 _faces: dict[str, dict[tuple[bool, bool], str]] = {}
+_files: dict[str, list[Path]] = {}   # family -> its font files (to take along in an exported template)
 _loaded = False
 
 
@@ -48,6 +49,7 @@ def reset() -> None:
     """Forget what was loaded (the next call reads the folders again)."""
     global _loaded
     _faces.clear()
+    _files.clear()
     _loaded = False
 
 
@@ -99,6 +101,7 @@ def _register(path: Path) -> str | None:
     if family in BUILTIN:
         return None
     _faces.setdefault(family, {}).setdefault((bold, italic), name)
+    _files.setdefault(family, []).append(path)
     _register_on_mac(path)
     return family
 
@@ -142,6 +145,13 @@ def families() -> list[str]:
     """Font names for the designer: the basic three first, then the rest A–Z."""
     load()
     return BUILTIN + sorted(_faces, key=str.lower)
+
+
+def added_files(family: str) -> list[Path]:
+    """The font files of a font added on this Mac (empty for the built-in and bundled ones)."""
+    load()
+    user = user_dir().resolve()
+    return list(dict.fromkeys(p for p in _files.get(family, []) if p.resolve().parent == user))
 
 
 def available(family: str) -> bool:

@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from . import fonts, storage
+from . import fonts, storage, template_io
 from . import template as T
 from .layout import ascent, fit_text, inner_box, items_primitives, text_top
 from .mapping import COMPUTED_KEYS, ITEMS_KEY, Mapping, copy_mapping, delete_mapping, load_mapping, rename_mapping
@@ -137,6 +137,8 @@ class Designer(tk.Toplevel):
         menu = tk.Menu(manage, tearoff=0)
         for text, cmd in (("New template…", self._new_template), ("Duplicate this template…", self._duplicate_template),
                           ("Rename this template…", self._rename_template), (None, None),
+                          ("Export this template…", self._export_template),
+                          ("Import a template file…", self._import_template_file), (None, None),
                           ("Delete this template…", self._delete_template)):
             if text is None:
                 menu.add_separator()
@@ -1264,6 +1266,51 @@ class Designer(tk.Toplevel):
                 el["image"] = ""
         T.save_template(tpl)
         self._load(tpl)
+
+    def _export_template(self):
+        if not self._confirm_discard():
+            return
+        if not T.template_path(self.tpl.name).exists():
+            T.save_template(self.tpl)
+        dest = filedialog.asksaveasfilename(
+            parent=self, title="Export template", initialfile=f"{storage.safe_filename(self.tpl.name)}{template_io.EXTENSION}",
+            defaultextension=template_io.EXTENSION, filetypes=[("Packs Be Slippin' template", f"*{template_io.EXTENSION}")])
+        if not dest:
+            return
+        try:
+            template_io.export_template(self.tpl.name, Path(dest))
+        except (OSError, template_io.TemplateFileError) as e:
+            messagebox.showerror("Couldn't export", str(e), parent=self)
+            return
+        messagebox.showinfo("Template exported", f"Saved “{Path(dest).name}”.\n\nOn another Mac: Templates → Manage ▾ → "
+                            "Import a template file…, then pick this file. It brings the layout (front and back), "
+                            "its logos, column matches and any fonts you added.", parent=self)
+
+    def _import_template_file(self):
+        if not self._confirm_discard():
+            return
+        path = filedialog.askopenfilename(parent=self, title="Import a template file",
+                                          filetypes=[("Packs Be Slippin' template", f"*{template_io.EXTENSION}"),
+                                                     ("All files", "*")])
+        if not path:
+            return
+        new_name = None
+        while True:
+            try:
+                name = template_io.import_template(Path(path), new_name)
+                break
+            except template_io.TemplateFileError as e:
+                messagebox.showerror("Can't import that file", str(e), parent=self)
+                return
+            except template_io.NameTaken as e:
+                new_name = ask_name(self, "Name taken", f"There's already a template called “{e.name}” on this Mac. "
+                                                        "Name for the imported one:", f"{e.name} (imported)")
+                if not new_name:
+                    return
+        self.dirty = False
+        self._load(T.load_template(name))
+        messagebox.showinfo("Template imported", f"“{name}” is ready. Check it, then click Save if you change it.",
+                            parent=self)
 
     def _duplicate_template(self):
         name = ask_name(self, "Duplicate Layout", "Name for the copy:", f"{self.tpl.name} copy")
